@@ -1,0 +1,29 @@
+name: Bug report
+description: Something does not work as expected
+labels: [bug]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what happened instead. Remove access tokens from the output.
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      placeholder: macOS 15, Ubuntu 24.04, Windows 11
+    validations:
+      required: true
+  - type: input
+    id: agents
+    attributes:
+      label: Agents and versions
+      placeholder: Claude Code 2.1, Codex 0.60
+  - type: input
+    id: version
+    attributes:
+      label: swarm-bus version or commit
+    validations:
+      required: true

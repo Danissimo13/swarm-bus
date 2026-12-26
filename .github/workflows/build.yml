@@ -1,0 +1,58 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, asset: swarm-bus-macos-universal.tar.gz, options: '-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=13.3' }
+          - { os: ubuntu-22.04, asset: swarm-bus-linux-x64.tar.gz, options: '-DCMAKE_EXE_LINKER_FLAGS=-static-libstdc++ -DCMAKE_CXX_COMPILER=g++-12' }
+          - { os: ubuntu-22.04-arm, asset: swarm-bus-linux-arm64.tar.gz, options: '-DCMAKE_EXE_LINKER_FLAGS=-static-libstdc++ -DCMAKE_CXX_COMPILER=g++-12' }
+          - { os: windows-2022, asset: swarm-bus-windows-x64.zip, options: '' }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: |
+          read -ra options <<< "${{ matrix.options }}"
+          cmake --preset release "${options[@]}"
+      - run: cmake --build --preset release
+      - run: ctest --preset release
+      - name: Package
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then
+            7z a "${{ matrix.asset }}" ./build/Release/swarm-bus.exe ./LICENSE ./THIRD_PARTY_NOTICES.md
+          else
+            tar -czf "${{ matrix.asset }}" LICENSE THIRD_PARTY_NOTICES.md -C build swarm-bus
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes swarm-bus-*
+        env:
+          GH_TOKEN: ${{ github.token }}

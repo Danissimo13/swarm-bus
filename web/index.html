@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="color-scheme" content="light dark">
+  <title>swarm-bus</title>
+  <link rel="icon" href="/icon.svg">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body data-view="feed">
+  <form id="login" hidden>
+    <h1>Connect to swarm-bus</h1>
+    <p>Run <code>swarm-bus ui</code> on the computer and open the link it prints, or paste the token here.</p>
+    <label for="token">Access token</label>
+    <input id="token" type="password" autocomplete="off" required>
+    <button class="primary">Connect</button>
+  </form>
+
+  <div id="app" hidden>
+    <nav id="buses" aria-label="Buses"></nav>
+
+    <header>
+      <select id="bus-select" aria-label="Bus"></select>
+      <h1 id="bus-name"></h1>
+      <p id="bus-root"></p>
+      <span id="connection" role="status"></span>
+    </header>
+
+    <div id="views" role="tablist" aria-label="Views">
+      <button role="tab" data-view="feed">Feed</button>
+      <button role="tab" data-view="work">Work <span class="count" id="count-work"></span></button>
+      <button role="tab" data-view="queue">Queue <span class="count" id="count-queue"></span></button>
+      <button role="tab" data-view="agents">Agents <span class="count" id="count-agents"></span></button>
+    </div>
+
+    <main id="feed">
+      <label class="filter"><input type="checkbox" id="only-messages"> Only messages</label>
+      <ol id="messages" aria-live="polite"></ol>
+      <form id="composer">
+        <select id="recipient" aria-label="Recipient"></select>
+        <textarea id="text" rows="1" placeholder="Reorder, resolve or give context" aria-label="Message to agents" required></textarea>
+        <button class="primary">Send</button>
+      </form>
+    </main>
+
+    <aside>
+      <section id="work">
+        <div class="heading"><h2>Work</h2><button type="button" id="open-task">Add task</button></div>
+        <ul id="proposals"></ul>
+        <ul id="works"></ul>
+        <h3>Shared notes</h3>
+        <ul id="notes"></ul>
+      </section>
+      <section id="queue"><h2>Machine queue</h2><div id="slots"></div><dl id="load"></dl><p id="hold" hidden></p>
+        <div class="actions"><button type="button" id="open-limits">Change limits</button></div><ul id="jobs"></ul></section>
+      <section id="agents"><h2>Agents</h2><ul id="members"></ul></section>
+    </aside>
+  </div>
+
+  <dialog id="task" aria-labelledby="task-title">
+    <form method="dialog">
+      <h2 id="task-title">Add task for agents</h2>
+      <p>A free agent, or one with the same goal, takes it.</p>
+      <label for="task-project">Project</label>
+      <select id="task-project" name="bus"></select>
+      <label for="task-name">Title</label>
+      <input id="task-name" name="title" type="text" required autocomplete="off">
+      <label for="task-details">Details</label>
+      <textarea id="task-details" name="details" rows="3"></textarea>
+      <label for="task-goal">Goal, optional</label>
+      <input id="task-goal" name="goal" type="text" autocomplete="off" placeholder="Checkout redesign">
+      <div class="actions">
+        <button type="button" id="cancel-task">Cancel</button>
+        <button class="primary" value="save">Add task</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="limits" aria-labelledby="limits-title">
+    <form method="dialog">
+      <h2 id="limits-title">Load allowed for agents</h2>
+      <p>Applies to tests, builds and deploys of all projects on this computer.</p>
+      <label for="limit-slots">Commands at the same time <output for="limit-slots"></output></label>
+      <input id="limit-slots" name="slots" type="range" min="1">
+      <label class="switch"><input id="limit-hold" name="holdOnLoad" type="checkbox"> Queue commands when the computer is loaded</label>
+      <label for="limit-cpu">CPU limit <output for="limit-cpu"></output></label>
+      <input id="limit-cpu" name="cpuPercent" type="range" min="10" max="100" step="5">
+      <label for="limit-memory">Memory limit <output for="limit-memory"></output></label>
+      <input id="limit-memory" name="memoryPercent" type="range" min="10" max="100" step="5">
+      <p>When this is on, new commands wait above a limit. Running commands continue, and one command can always run so that work never stops.</p>
+      <div class="actions">
+        <button type="button" id="cancel-limits">Cancel</button>
+        <button class="primary" value="save">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <p id="toast" role="alert" hidden></p>
+  <script src="/app.js" type="module"></script>
+</body>
+</html>
