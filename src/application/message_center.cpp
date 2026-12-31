@@ -18,8 +18,8 @@ Message MessageCenter::post(Message message) {
   return message;
 }
 
-void MessageCenter::notify(const std::string& bus, const std::string& agentId, const std::string& text) {
-  post({.bus = bus, .kind = MessageKind::Notice, .to = agentId, .text = text});
+void MessageCenter::notify(const std::string& bus, const std::string& agentId, const std::string& text, Urgency urgency) {
+  post({.bus = bus, .kind = MessageKind::Notice, .to = agentId, .text = text, .urgency = urgency});
 }
 
 void MessageCenter::record(const std::string& bus, const std::string& agentId, const std::string& text) {
@@ -31,6 +31,12 @@ std::vector<Message> MessageCenter::unreadFor(const AgentState& agent) const {
   for (auto it = messages_.upper_bound(agent.readUpTo); it != messages_.end(); ++it)
     if (it->second.isDeliverableTo(agent.id, agent.project)) unread.push_back(it->second);
   return unread;
+}
+
+const Message& MessageCenter::get(Sequence id) const {
+  const auto found = messages_.find(id);
+  if (found == messages_.end()) throw DomainError("Unknown message: #" + std::to_string(id));
+  return found->second;
 }
 
 std::vector<Message> MessageCenter::recentUserGuidance(const std::string& project) const {

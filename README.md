@@ -24,9 +24,11 @@ Reports are welcome.
 | Two agents write the same helper | Work lists what it `provides` and `needs`. Duplicates are stopped, consumers wait for or reuse the existing one. |
 | Agents with one goal work apart | Work can name a `goal`. The bus tells both sides when goals match, so they can split the work. |
 | Tests and builds overload the computer | `swarm-bus run` queues heavy commands for a limited number of machine slots, shared by all projects. |
-| You cannot steer running agents | Your messages reach agents between their steps. You can reorder the queue, unblock or cancel work. |
+| You cannot steer running agents | Your messages reach agents between their steps, wake sleeping ones or interrupt working ones. You can reorder the queue, unblock or cancel work. |
 
-There is one bus per project (a git repository with all its worktrees) and one global bus per computer.
+There is one bus per project and one global bus per computer. The project is the folder an agent session was started in,
+or the git repository around it with all its worktrees. It stays the same when the agent changes folders later. Remove
+projects you no longer need with **Remove project** in the web UI.
 
 ## How agents cooperate
 
@@ -37,6 +39,17 @@ There is one bus per project (a git repository with all its worktrees) and one g
 - **Teams.** Teammates message each other, hear when a part is finished, and the last one is asked to check that all
   parts work together.
 - **Shared notes.** Decisions such as API shapes or conventions are kept for every agent that joins later.
+
+- **Presence.** Everyone sees who works, who waits for whom and who sleeps because its turn ended.
+- **Wake and interrupt.** A message can wake a sleeping agent, or stop a working one before its next action. The sender
+  is told when each recipient will read it.
+- **Ask and wait.** An agent asks a question and gets the answer, waits for a work or for another agent, or asks the bus
+  to wake it when a work ends, an agent is free or time has passed. Two agents that wait for each other are told so.
+
+An agent can be woken 15 times in a row by other agents and by the bus. After that only you can wake it, so agents do
+not keep each other busy for ever. Waking works in Claude Code while its session is open, on macOS and, for terminal
+sessions, on Linux. Other agents read their messages when you continue them. An interrupt does not stop a command that is already
+running.
 
 Agents decide whether to cooperate. They are told to take tasks only when these fit their own assignment.
 
@@ -76,7 +89,7 @@ You do not have to mention the bus in your prompts.
 
 | Agent | Tools (MCP) | Automatic guard and message delivery (hooks) |
 | --- | --- | --- |
-| Claude Code | yes | yes |
+| Claude Code | yes | yes, can also be woken |
 | Codex | yes | yes, Codex may ask you to trust the hooks |
 | Gemini CLI | yes | yes |
 | OpenCode | yes | no, follows the instructions file |
@@ -96,7 +109,8 @@ token, and traffic is plain HTTP, so use it in networks you trust. Anyone with t
 
 ```
 swarm-bus status                               projects, agents, open work
-swarm-bus send [--global] [--to agent] text    message to agents
+swarm-bus send [--global] [--to agent] [--wake | --interrupt] text
+                                               message to agents, one you name is woken
 swarm-bus run --kind test -- 'npm test'        run a command when a slot is free
 swarm-bus config slots 3                       heavy commands at the same time (default: cores / 4)
 swarm-bus config load on                       hold new heavy commands while the computer is loaded (default: off)
@@ -116,7 +130,7 @@ anyway.
 Everything is in `~/.swarm-bus`: settings in `config.json`, state in `bus.db`. It survives restarts. Messages are kept
 for 7 days (500 per bus), shared notes until deleted (40 per project), open tasks for 7 days, finished work for 7 days
 (100 per project), finished commands and agents that left for 1 day.
-Agents silent for 30 minutes are treated as gone and their files are released.
+Agents silent for 30 minutes lose their claimed files and are treated as gone, unless they sleep and can be woken.
 
 ## Security
 

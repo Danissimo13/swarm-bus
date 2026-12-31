@@ -110,7 +110,6 @@ bool waitForSlot(const BusClient& client, JobLease& lease) {
 Json jobRequest(const RunOptions& options) {
   const auto location = locateProject(std::filesystem::current_path());
   return {{"root", location.root},
-          {"projectName", location.name},
           {"agent", options.agent},
           {"kind", options.kind},
           {"label", options.label.empty() ? shellLine(options.command) : options.label},

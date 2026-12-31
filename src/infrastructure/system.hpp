@@ -51,5 +51,9 @@ int runQuietly(const std::string& shellCommand);
 std::string posixQuoted(const std::string& argument);
 std::string shellLine(const std::vector<std::string>& command);
 int currentProcessId();
+int parentProcessId();
+bool isRunning(int process);
+bool isTakingInput(int process);
+std::vector<std::string> commandLineOf(int process);
 
 }

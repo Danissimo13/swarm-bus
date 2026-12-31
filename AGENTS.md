@@ -21,7 +21,8 @@ Local message bus that lets coding agents on one machine coordinate. C++20, Zero
 
 ## Language
 
-- **Bus**: one per project (git repository, shared by its worktrees) plus one `global` per computer.
+- **Bus**: one per project plus one `global` per computer.
+- **Project**: the folder a session was started in, or the git repository around it, shared by its worktrees. Never the current folder of an agent.
 - **Agent**: a coding agent or subagent connected to a project bus.
 - **Work**: a declared piece of work with claimed `paths`, things it `provides` and things it `needs`.
 - **Goal**: the wider aim of a work. Works with similar goals are suggested to cooperate.
@@ -29,6 +30,10 @@ Local message bus that lets coding agents on one machine coordinate. C++20, Zero
 - **Open task**: work with status `offered` and no owner. Any agent may take it.
 - **Note**: a decision shared with all agents of a project.
 - **Job**: a heavy command (test, build, deploy) waiting for or holding a machine slot.
+- **Presence**: an online agent is `working`, `waiting` (inside bus_wait, maybe for another agent) or `asleep` (its turn ended).
+- **Standby**: the process that listens for a sleeping agent and wakes it. It must end as soon as its session takes no more input, or `claude -p` hangs.
+- **Urgency**: `normal`, `wake` (also wakes a sleeping agent) or `interrupt` (also refuses the next action of a working one).
+- **Follow-up**: a request to be messaged when a work ends, an agent is free or time has passed.
 - **Message**: `user`, `agent`, `notice` (bus to one agent) or `event` (visible in UI only, never sent to agents).
 
 ## Commands

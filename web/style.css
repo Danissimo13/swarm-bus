@@ -78,6 +78,7 @@ header {
 }
 header h1 { font-size: 17px; }
 #bus-root { color: var(--muted); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#forget-project { font-size: 13px; padding: 4px 10px; min-height: 30px; align-self: center; }
 #connection { color: var(--bad); font-size: 13px; }
 #bus-select, #views { display: none; }
 
@@ -90,6 +91,8 @@ header h1 { font-size: 17px; }
 .said { margin: 8px 0; padding: 9px 12px !important; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; max-width: 72ch; }
 .said p { white-space: pre-wrap; }
 .said .who { font-size: 13px; font-weight: 600; }
+.said .thread { font-size: 13px; color: var(--muted); }
+.said .state { margin-left: 8px; }
 .said.user { background: var(--user); border-color: transparent; margin-left: auto; width: fit-content; }
 .only-messages .quiet { display: none; }
 
@@ -116,8 +119,9 @@ aside .actions button { font-size: 13px; padding: 4px 10px; min-height: 30px; }
 .closed { opacity: 0.65; }
 .state { font-size: 13px; font-weight: 600; color: var(--accent); }
 .state.blocked, .state.offered, .state.queued { color: var(--wait); background: var(--wait-ground); padding: 1px 7px; border-radius: 6px; }
+.state.waiting { color: var(--wait); }
 .state.failed { color: var(--bad); }
-.state.done, .state.finished, .state.abandoned, .state.cancelled, .state.expired, .state.planned { color: var(--muted); }
+.state.done, .state.finished, .state.abandoned, .state.cancelled, .state.expired, .state.planned, .state.asleep { color: var(--muted); }
 
 #slots { display: flex; gap: 4px; align-items: center; margin-bottom: 10px; font-size: 13px; color: var(--muted); }
 #slots i { flex: 1; max-width: 48px; height: 8px; border-radius: 4px; background: var(--line); }
@@ -178,5 +182,7 @@ dialog .actions { justify-content: flex-end; }
   button, select, #composer textarea { min-height: 44px; }
   aside .actions button { min-height: 40px; }
   select, textarea, input { font-size: 16px !important; }
-  #composer select { max-width: 112px; }
+  #composer { flex-wrap: wrap; }
+  #composer select { flex: 1 1 40%; min-width: 0; max-width: none; }
+  #composer textarea { flex: 1 1 60%; }
 }

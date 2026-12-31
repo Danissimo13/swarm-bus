@@ -99,7 +99,7 @@ Work WorkCoordinator::handOff(const std::string& agent, const std::string& workI
   if (!to.empty())
     messages_.notify(change.work.project, to,
                      agents_.displayName(agent) + " asks you to continue " + labelOf(change.work) + ": " +
-                         change.work.details + ". Take it with bus_take if it fits your task.");
+                         change.work.details + ". Take it with bus_take if it fits your task.", Urgency::Wake);
   return change.work;
 }
 
@@ -170,14 +170,14 @@ std::optional<Work> WorkCoordinator::claimForEdit(const std::string& agentId, co
 void WorkCoordinator::startByUser(const std::string& workId) {
   const auto change = boardHolding(workId).forceStart(workId, context_.now());
   publish(change);
-  tell(change.work, "User unblocked your work " + labelOf(change.work) + ". Start it now.");
+  tell(change.work, "User unblocked your work " + labelOf(change.work) + ". Start it now.", Urgency::Wake);
 }
 
 void WorkCoordinator::abandonByUser(const std::string& workId) {
   const auto work = get(workId);
   if (!work.isOpen()) throw DomainError("Work is already closed: " + workId);
   close(work, WorkStatus::Abandoned);
-  tell(work, "User cancelled your work " + labelOf(work) + ". Stop it and release its files.");
+  tell(work, "User cancelled your work " + labelOf(work) + ". Stop it and release its files.", Urgency::Interrupt);
 }
 
 void WorkCoordinator::finishImplicitWork(const std::string& agent) {
@@ -203,14 +203,14 @@ void WorkCoordinator::publish(const BoardChange& change) {
   for (const auto& released : change.unblocked) {
     persist(released);
     tell(released, labelOf(work) + outcomeOf(work) + ". Your work " + labelOf(released) +
-                       " is unblocked. Pull or re-read the changed files, then start.");
+                       " is unblocked. Pull or re-read the changed files, then start.", Urgency::Wake);
   }
   tellInterested(change);
   if (change.statusChanged && work.status == WorkStatus::Done && !work.team.empty()) tellTeam(work);
 }
 
-void WorkCoordinator::tell(const Work& work, const std::string& text) {
-  if (!work.agent.empty()) messages_.notify(work.project, work.agent, text);
+void WorkCoordinator::tell(const Work& work, const std::string& text, Urgency urgency) {
+  if (!work.agent.empty()) messages_.notify(work.project, work.agent, text, urgency);
 }
 
 void WorkCoordinator::tellOwnersOfRelated(const BoardChange& change) {
@@ -307,6 +307,13 @@ Team WorkCoordinator::teamOf(const std::string& agent) const {
 
 const Work& WorkCoordinator::get(const std::string& workId) const {
   return const_cast<WorkCoordinator*>(this)->boardHolding(workId).get(workId);
+}
+
+bool WorkCoordinator::isOpen(const std::string& workId) const {
+  return std::any_of(boards_.begin(), boards_.end(), [&](const auto& entry) {
+    const auto found = entry.second.all().find(workId);
+    return found != entry.second.all().end() && found->second.isOpen();
+  });
 }
 
 WorkBoard& WorkCoordinator::boardHolding(const std::string& workId) {

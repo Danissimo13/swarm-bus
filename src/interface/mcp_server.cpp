@@ -130,18 +130,18 @@ void McpServer::registerSessionTools() {
                         schemaOf({{"name", text("Short name describing your role")},
                                   {"provider", text("claude, codex, gemini, opencode, cursor, ...")},
                                   {"task", text("What you are working on, one sentence")},
-                                  {"directory", text("Your working directory if it differs from the session's")}},
+                                  {"directory", text("Folder your session was started in. Only needed when this server runs elsewhere")}},
                                  {"name", "task"}),
                         [this](const Json& arguments) { return join(arguments); }};
-  tools_["bus_status"] = {"Show online agents, open work and user guidance of the project.", schemaOf(Json::object(), {}),
-                          [this](const Json& arguments) {
-                            const auto agent = agentOf(arguments);
-                            const auto location = locateProject(std::filesystem::current_path());
-                            return describeBriefing(client_.call(
-                                       "agent.join",
-                                       {{"agent", agent}, {"root", location.root}, {"projectName", location.name}})) +
-                                   unreadFor(agent);
-                          }};
+  tools_["bus_status"] = {
+      "Show who works, waits or sleeps, open work and user guidance of the project. Scope global lists the agents of all "
+      "projects on this computer.",
+      schemaOf({{"scope", choice({"project", "global"})}}, {}), [this](const Json& arguments) {
+        const auto agent = agentOf(arguments);
+        if (arguments.value("scope", "project") == kGlobalBus)
+          return describeDirectory(client_.call("agent.directory")) + unreadFor(agent);
+        return describeBriefing(client_.call("agent.brief", {{"agent", agent}})) + unreadFor(agent);
+      }};
 }
 
 void McpServer::registerWorkTools() {
@@ -212,29 +212,57 @@ void McpServer::registerCooperationTools() {
 }
 
 void McpServer::registerMessageTools() {
-  tools_["bus_send"] = {"Send a short message to one agent, to the whole project, or to all projects on this computer.",
+  const auto urgency = Json{{"type", "string"},
+                            {"enum", {"normal", "wake", "interrupt"}},
+                            {"description",
+                             "normal: read between steps or when awake. wake: also wakes a sleeping agent. interrupt: also "
+                             "stops the next action of a working agent until it has read this, only when it is about to "
+                             "do harm or wasted work"}};
+  tools_["bus_send"] = {"Send a short message to agents or answer one. Tells you when each recipient will read it.",
                         schemaOf({{"text", text("Message")},
-                                  {"to", text("Agent id, or `team` for your teammates. Empty means everyone in scope")},
+                                  {"to", text("Agent id, several ids separated by commas, `team` for your teammates, or "
+                                              "`user`. Empty means the sender when you answer, else everyone in scope")},
                                   {"scope", choice({"project", "global"})},
-                                  {"replyTo", number("Message number you answer")}},
+                                  {"urgency", urgency},
+                                  {"replyTo", number("Message number you answer. Wakes the one who asked")}},
                                  {"text"}),
                         [this](const Json& arguments) {
                           auto params = arguments;
                           if (arguments.value("scope", "project") == kGlobalBus) params["bus"] = kGlobalBus;
-                          return execute("message.send", params, [](const Json& sent) {
-                            return "Sent #" + std::to_string(sent.value("id", 0ll)) + ".\n";
-                          });
+                          return execute("message.send", params, describeReceipt);
                         }};
+  tools_["bus_ask"] = {
+      "Ask another agent a question and wait for the answer. Wakes the agent if it sleeps.",
+      schemaOf({{"to", text("Agent id")},
+                {"question", text("The question, with everything needed to answer it")},
+                {"urgency", urgency},
+                {"seconds", number("How long to wait, at most 50, default 45")}},
+               {"to", "question"}),
+      [this](const Json& arguments) { return ask(arguments); }};
   tools_["bus_inbox"] = {"Read new messages from the user, the bus and other agents.", schemaOf(Json::object(), {}),
                          [this](const Json& arguments) {
                            const auto unread = unreadFor(agentOf(arguments));
                            return unread.empty() ? "No new messages." : unread;
                          }};
   tools_["bus_wait"] = {
-      "Wait until your blocked work may start (pass its id), another agent's work is finished (pass its id), or a new "
-      "message arrives. Call again if the time runs out.",
-      schemaOf({{"work", text("Work id to wait for")}, {"seconds", number("At most 50, default 45")}}, {}),
+      "Wait until your blocked work may start or another agent's work is finished (pass work), another agent has nothing "
+      "to do (pass peer), or a new message arrives. For long waits use bus_follow_up.",
+      schemaOf({{"work", text("Work id to wait for")},
+                {"peer", text("Agent id to wait for")},
+                {"seconds", number("At most 50, default 45")}},
+               {}),
       [this](const Json& arguments) { return waitForNews(arguments); }};
+  tools_["bus_follow_up"] = {
+      "Ask the bus to message you when a work ends, another agent has nothing to do, or some minutes have passed, "
+      "whichever comes first. You can go on or end your turn: the message wakes you.",
+      schemaOf({{"work", text("Work id")},
+                {"peer", text("Agent id")},
+                {"minutes", number("1 to 1440")},
+                {"text", text("Note to yourself: what to do then")}},
+               {}),
+      [this](const Json& arguments) {
+        return execute("followup.schedule", arguments, [](const Json&) { return "The bus will tell you.\n"; });
+      }};
 }
 
 void McpServer::registerSlotTools() {
@@ -272,7 +300,7 @@ std::string McpServer::unreadFor(const std::string& agent) {
 
 std::string McpServer::join(const Json& arguments) {
   const auto directory = arguments.value("directory", "");
-  const auto location = locateProject(directory.empty() ? std::filesystem::current_path() : std::filesystem::path(directory));
+  const auto location = locateSession(directory.empty() ? std::filesystem::current_path() : std::filesystem::path(directory));
   const auto known = arguments.value("agent", "");
   const auto briefing = client_.call("agent.join", {{"agent", known},
                                                     {"root", location.root},
@@ -290,33 +318,40 @@ std::string McpServer::join(const Json& arguments) {
   return describeBriefing(briefing);
 }
 
-bool McpServer::isWaitOver(const std::string& workId) const {
-  if (workId.empty()) return false;
-  const auto work = client_.call("work.get", {{"work", workId}}).get<Work>();
-  return !work.isOpen();
+std::string McpServer::waitForNews(const Json& arguments) {
+  return waitUntilSettled({{"agent", agentOf(arguments)},
+                           {"work", arguments.value("work", "")},
+                           {"peer", arguments.value("peer", "")}},
+                          arguments);
 }
 
-std::string McpServer::waitForNews(const Json& arguments) {
+std::string McpServer::ask(const Json& arguments) {
   const auto agent = agentOf(arguments);
-  const auto workId = arguments.value("work", "");
+  const auto peer = arguments.at("to").get<std::string>();
+  const auto sent = client_.call("message.send", {{"agent", agent},
+                                                  {"to", peer},
+                                                  {"text", arguments.at("question")},
+                                                  {"urgency", arguments.value("urgency", Urgency::Wake)},
+                                                  {"expectsReply", true}});
+  const auto receipt = describeReceipt(sent);
+  if (!willBeReadSoon(sent)) return receipt + "Do not wait for the answer. It arrives as a message.\n" + unreadFor(agent);
+  return receipt + waitUntilSettled({{"agent", agent}, {"peer", peer}, {"question", sent.at("id")}}, arguments);
+}
+
+std::string McpServer::waitUntilSettled(const Json& wait, const Json& arguments) {
   const auto seconds = std::clamp(arguments.value("seconds", 45), 1, kMaxWaitSeconds);
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
-  const bool waitsForOwnWork =
-      !workId.empty() && client_.call("work.get", {{"work", workId}}).value("agent", "") == agent;
   BusEvents events(client_);
   while (!closing_) {
-    if (const auto unread = unreadFor(agent); !unread.empty()) return unread;
-    if (waitsForOwnWork) {
-      const auto work = client_.call("work.get", {{"work", workId}});
-      if (work.at("status").get<WorkStatus>() != WorkStatus::Blocked) return "You may proceed: " + describeWork(work);
-    } else if (isWaitOver(workId)) {
-      const auto work = client_.call("work.get", {{"work", workId}});
-      return "Finished: " + describeWork(work) + ". " + work.value("result", "");
-    }
-    if (std::chrono::steady_clock::now() >= deadline) return "Nothing new yet. Call bus_wait again to keep waiting.";
+    const auto report = client_.call("agent.await", wait);
+    const auto outcome = report.at("outcome").get<WaitOutcome>();
+    const bool isFinished = outcome == WaitOutcome::WorkMayStart || outcome == WaitOutcome::WorkFinished;
+    if (isFinished) return describeFinishedWait(client_.call("work.get", {{"work", wait.at("work")}}), outcome);
+    if (outcome != WaitOutcome::Pending) return describeWait(report);
+    if (std::chrono::steady_clock::now() >= deadline) break;
     events.waitForChange(kSecond);
   }
-  return "Session is closing.";
+  return describeUnfinishedWait();
 }
 
 std::string McpServer::acquireSlot(const Json& arguments) {

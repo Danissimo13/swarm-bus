@@ -70,14 +70,15 @@ BusEvents::BusEvents(const BusClient& client)
 
 BusEvents::~BusEvents() = default;
 
-void BusEvents::waitForChange(Millis timeout) {
+bool BusEvents::waitForChange(Millis timeout) {
   auto& socket = subscription_->socket;
   zmq::message_t part;
   socket.set(zmq::sockopt::rcvtimeo, static_cast<int>(timeout));
-  if (!socket.recv(part)) return;
+  if (!socket.recv(part)) return false;
   std::this_thread::sleep_for(std::chrono::milliseconds(kQuietPeriod));
   while (socket.recv(part, zmq::recv_flags::dontwait)) {
   }
+  return true;
 }
 
 }

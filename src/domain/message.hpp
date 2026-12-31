@@ -7,6 +7,7 @@
 namespace swarm {
 
 enum class MessageKind { User, Agent, Notice, Event };
+enum class Urgency { Normal, Wake, Interrupt };
 
 struct Message {
   Sequence id = 0;
@@ -18,7 +19,10 @@ struct Message {
   std::string text;
   Sequence replyTo = 0;
   Millis at = 0;
+  bool expectsReply = false;
+  Urgency urgency = Urgency::Normal;
 
+  bool isUrgent() const { return urgency != Urgency::Normal; }
   bool isBroadcast() const { return to.empty(); }
 
   bool isInAudience(const std::string& agentId) const {

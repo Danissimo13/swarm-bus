@@ -15,6 +15,7 @@
 #include "interface/job_runner.hpp"
 #include "interface/mcp_server.hpp"
 #include "interface/provider_setup.hpp"
+#include "interface/standby.hpp"
 
 namespace swarm {
 namespace {
@@ -27,7 +28,8 @@ constexpr auto kUsage = R"(swarm-bus - lets coding agents on this computer coord
   swarm-bus uninstall [provider]                disconnect them
   swarm-bus ui                                  print web UI addresses
   swarm-bus status                              show projects, agents and the job queue
-  swarm-bus send [--global] [--to agent] text   send a message to agents
+  swarm-bus send [--global] [--to agent] [--wake | --interrupt] text
+                                                send a message to agents
   swarm-bus run [--kind test|build|deploy|other] [--agent id] [--weight n] [--key name] -- command
                                                 run a command when a machine slot is free
   swarm-bus config lan on|off                   open the web UI for phones in the local network
@@ -38,6 +40,8 @@ constexpr auto kUsage = R"(swarm-bus - lets coding agents on this computer coord
   swarm-bus start | stop | serve                control the daemon
   swarm-bus mcp | hook <provider>               used by agents
 )";
+
+constexpr auto kStandby = "standby";
 
 class UsageError : public std::runtime_error {
  public:
@@ -129,7 +133,7 @@ int showStatus(const Arguments&) {
     std::cout << "\n" << project.value("name", "") << "  " << project.value("root", "") << "\n";
     const auto snapshot = client.call("bus.snapshot", {{"bus", project.at("id")}});
     for (const auto& agent : snapshot.at("agents"))
-      if (agent.value("online", false)) std::cout << "  agent " << agent.value("id", "") << "\n";
+      if (agent.value("online", false)) std::cout << "  agent " << agent.value("id", "") << ", " << describePresence(agent) << "\n";
     for (const auto& work : snapshot.at("works"))
       if (work.get<Work>().isOpen()) std::cout << "  work  " << describeWork(work) << "\n";
   }
@@ -139,19 +143,22 @@ int showStatus(const Arguments&) {
 int sendMessage(const Arguments& given) {
   auto arguments = given;
   const bool global = takeFlag(arguments, "--global");
+  const bool wakes = takeFlag(arguments, "--wake");
+  const bool interrupts = takeFlag(arguments, "--interrupt");
   const auto recipient = takeOption(arguments, "--to");
   if (arguments.empty()) throw UsageError("Message text is missing");
   Json params{{"text", joined(arguments)}, {"to", recipient}};
+  if (wakes) params["urgency"] = Urgency::Wake;
+  if (interrupts) params["urgency"] = Urgency::Interrupt;
   if (global) params["bus"] = kGlobalBus;
   if (!global && recipient.empty()) {
-    const auto location = locateProject(std::filesystem::current_path());
+    const auto location = locateSession(std::filesystem::current_path());
     params["root"] = location.root;
     params["projectName"] = location.name;
   }
   const BusClient client(loadSettings());
   client.ensureDaemon();
-  client.call("message.send", params);
-  std::cout << "Sent\n";
+  std::cout << describeReceipt(client.call("message.send", params));
   return 0;
 }
 
@@ -173,7 +180,10 @@ int runJob(const Arguments& given) {
 int runHook(const Arguments& arguments) {
   try {
     const auto input = Json::parse(std::cin);
-    const auto response = handleHook(BusClient(loadSettings()), arguments.empty() ? "claude" : arguments.front(), input);
+    const auto provider = arguments.empty() ? "claude" : arguments.front();
+    const BusClient client(loadSettings());
+    if (arguments.size() > 1 && arguments[1] == kStandby) return standByWhileAsleep(client, provider, input);
+    const auto response = handleHook(client, provider, input);
     if (!response.empty()) std::cout << toText(response) << "\n";
   } catch (const std::exception& error) {
     std::cerr << "swarm-bus: " << error.what() << "\n";

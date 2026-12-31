@@ -109,6 +109,13 @@ void removeServer(OrderedJson& document, const std::string& section) {
   eraseIfEmpty(document, section);
 }
 
+void addStandby(OrderedJson& document, const std::string& provider) {
+  constexpr int secondsPerDay = 86400;
+  const auto command = "\"" + programPath() + "\"" + kHookMarker + provider + " standby";
+  document["hooks"]["Stop"].push_back(
+      {{"hooks", OrderedJson::array({{{"type", "command"}, {"command", command}, {"asyncRewake", true}, {"timeout", secondsPerDay}}})}});
+}
+
 OrderedJson stdioServer() { return {{"command", programPath()}, {"args", {"mcp"}}}; }
 
 std::string withoutBlock(std::string content) {
@@ -137,6 +144,7 @@ Provider claude() {
                         {"SubagentStop", ""},
                         {"SessionEnd", ""}},
                        10);
+              addStandby(document, "claude");
             });
             runQuietly(removeCommand);
             if (runQuietly("claude mcp add --scope user swarm-bus -- \"" + programPath() + "\" mcp") != 0)

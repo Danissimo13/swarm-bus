@@ -1,6 +1,7 @@
 #pragma once
 
 #include "domain/agent.hpp"
+#include "domain/follow_up.hpp"
 #include "domain/job_queue.hpp"
 #include "domain/machine.hpp"
 #include "domain/message.hpp"
@@ -19,6 +20,7 @@ struct StoredState {
   std::vector<Job> jobs;
   std::vector<Proposal> proposals;
   std::vector<Note> notes;
+  std::vector<FollowUp> followUps;
   Sequence lastSequence = 0;
 };
 
@@ -33,6 +35,7 @@ class BusStore {
   virtual void save(const Job& job) = 0;
   virtual void save(const Proposal& proposal) = 0;
   virtual void save(const Note& note) = 0;
+  virtual void save(const FollowUp& followUp) = 0;
   virtual void saveSequence(Sequence last) = 0;
   virtual void removeProject(const std::string& id) = 0;
   virtual void removeAgent(const std::string& id) = 0;
@@ -41,6 +44,7 @@ class BusStore {
   virtual void removeJob(const std::string& id) = 0;
   virtual void removeProposal(const std::string& id) = 0;
   virtual void removeNote(const std::string& id) = 0;
+  virtual void removeFollowUp(const std::string& id) = 0;
 };
 
 class EventPublisher {

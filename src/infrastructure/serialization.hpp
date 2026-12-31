@@ -2,7 +2,8 @@
 
 #include <nlohmann/json.hpp>
 
-#include "application/ports.hpp"
+#include "application/correspondence.hpp"
+#include "application/waiting_room.hpp"
 
 namespace swarm {
 
@@ -16,6 +17,25 @@ NLOHMANN_JSON_SERIALIZE_ENUM(MessageKind, {{MessageKind::Event, "event"},
                                            {MessageKind::User, "user"},
                                            {MessageKind::Agent, "agent"},
                                            {MessageKind::Notice, "notice"}})
+NLOHMANN_JSON_SERIALIZE_ENUM(Urgency, {{Urgency::Normal, "normal"},
+                                       {Urgency::Wake, "wake"},
+                                       {Urgency::Interrupt, "interrupt"}})
+NLOHMANN_JSON_SERIALIZE_ENUM(Presence, {{Presence::Working, "working"},
+                                        {Presence::Waiting, "waiting"},
+                                        {Presence::Asleep, "asleep"}})
+NLOHMANN_JSON_SERIALIZE_ENUM(Reach, {{Reach::Never, "never"},
+                                     {Reach::Now, "now"},
+                                     {Reach::AfterStep, "after_step"},
+                                     {Reach::Waking, "waking"},
+                                     {Reach::WhenAwake, "when_awake"},
+                                     {Reach::WhenContinued, "when_continued"}})
+NLOHMANN_JSON_SERIALIZE_ENUM(WaitOutcome, {{WaitOutcome::Pending, "pending"},
+                                           {WaitOutcome::Message, "message"},
+                                           {WaitOutcome::WorkMayStart, "work_may_start"},
+                                           {WaitOutcome::WorkFinished, "work_finished"},
+                                           {WaitOutcome::PeerFree, "peer_free"},
+                                           {WaitOutcome::PeerLeft, "peer_left"},
+                                           {WaitOutcome::MutualWait, "mutual_wait"}})
 NLOHMANN_JSON_SERIALIZE_ENUM(WorkStatus, {{WorkStatus::Active, "active"},
                                           {WorkStatus::Planned, "planned"},
                                           {WorkStatus::Blocked, "blocked"},
@@ -48,8 +68,12 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(MachineLimits, slots, holdOnLoad
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Project, id, name, root, lastActiveAt)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(AgentProfile, name, provider, task, worktree, branch)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(AgentState, id, project, key, profile, online, joinedAt, lastSeenAt,
-                                                readUpTo)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Message, id, bus, kind, from, to, audience, text, replyTo, at)
+                                                readUpTo, presence, presenceSince, waitingFor, listeningUntil,
+                                                wakesInRow)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Message, id, bus, kind, from, to, audience, text, replyTo, at,
+                                                expectsReply, urgency)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Recipient, id, reach)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(FollowUp, id, project, agent, work, peer, text, dueAt)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Work, id, project, agent, offeredBy, title, details, goal, team,
                                                 paths, handedOver, provides, needs, blockedBy, result, status, implicit,
                                                 createdAt, updatedAt)

@@ -1,5 +1,6 @@
 #include "infrastructure/project_locator.hpp"
 
+#include <cstdlib>
 #include <fstream>
 
 namespace swarm {
@@ -38,6 +39,12 @@ fs::path findWorktree(fs::path directory) {
   return directory;
 }
 
+fs::path startDirectoryOfSession() {
+  for (const auto* variable : {"CLAUDE_PROJECT_DIR", "GEMINI_PROJECT_DIR"})
+    if (const char* value = std::getenv(variable); value && *value) return value;
+  return {};
+}
+
 }
 
 ProjectLocation locateProject(const fs::path& directory) {
@@ -50,6 +57,14 @@ ProjectLocation locateProject(const fs::path& directory) {
   const auto root = common.filename() == ".git" ? common.parent_path() : common;
   return {root.generic_string(), root.filename().string(), worktree.generic_string(),
           withoutPrefix(firstLine(gitDirectory / "HEAD"), "ref: refs/heads/")};
+}
+
+ProjectLocation locateSession(const fs::path& currentDirectory) {
+  const auto current = locateProject(currentDirectory);
+  const auto start = startDirectoryOfSession();
+  if (start.empty()) return current;
+  const auto session = locateProject(start);
+  return current.root == session.root ? current : session;
 }
 
 std::string relativeToWorktree(const ProjectLocation& location, const fs::path& file) {

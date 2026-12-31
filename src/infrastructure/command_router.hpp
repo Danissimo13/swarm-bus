@@ -6,9 +6,10 @@
 #include <mutex>
 
 #include "application/cooperation.hpp"
+#include "application/correspondence.hpp"
 #include "application/job_scheduler.hpp"
 #include "application/notebook.hpp"
-#include "application/work_coordinator.hpp"
+#include "application/waiting_room.hpp"
 #include "infrastructure/serialization.hpp"
 
 namespace swarm {
@@ -29,6 +30,7 @@ class CommandRouter {
   void registerProjectCommands();
   void registerAgentCommands();
   void registerMessageCommands();
+  void registerWaitingCommands();
   void registerWorkCommands();
   void registerCooperationCommands();
   void registerJobCommands();
@@ -36,11 +38,12 @@ class CommandRouter {
   void registerDaemonCommands();
 
   std::string targetBus(const Json& params);
+  std::string projectOfJob(const Json& params) const;
   Json describe(const BoardChange& change) const;
   Json describe(const Message& message) const;
   Json describe(const Job& job) const;
-  Message messageFrom(const Json& params);
-  Json describeInbox(const Inbox& inbox) const;
+  Json describe(const AgentState& agent) const;
+  Json describe(const Inbox& inbox) const;
   Json machine() const;
   Json overview() const;
   Json snapshot(const std::string& bus) const;
@@ -53,6 +56,8 @@ class CommandRouter {
   AgentRegistry agents_;
   WorkCoordinator works_;
   Cooperation cooperation_;
+  Correspondence correspondence_;
+  WaitingRoom waitingRoom_;
   Notebook notebook_;
   JobScheduler jobs_;
   std::map<std::string, Handler> handlers_;

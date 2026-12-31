@@ -59,6 +59,7 @@ class WorkCoordinator {
   Team teamOf(const std::string& agent) const;
   std::vector<Work> worksOf(const std::string& project) const;
   const Work& get(const std::string& workId) const;
+  bool isOpen(const std::string& workId) const;
   void prune();
 
  private:
@@ -70,7 +71,7 @@ class WorkCoordinator {
   void close(const Work& work, WorkStatus status);
   void publish(const BoardChange& change);
   void persist(const Work& work);
-  void tell(const Work& work, const std::string& text);
+  void tell(const Work& work, const std::string& text, Urgency urgency = Urgency::Normal);
   void tellInterested(const BoardChange& change);
   void tellOwnersOfRelated(const BoardChange& change);
   void tellTeam(const Work& finished);

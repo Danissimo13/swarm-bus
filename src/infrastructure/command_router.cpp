@@ -55,6 +55,8 @@ CommandRouter::CommandRouter(BusStore& store, EventPublisher& events, const Cloc
       agents_(context_, messages_),
       works_(context_, agents_, messages_),
       cooperation_(context_, agents_, works_, messages_),
+      correspondence_(agents_, works_, messages_),
+      waitingRoom_(context_, agents_, works_, messages_),
       notebook_(context_, messages_),
       jobs_(context_, messages_, probe, limitsStore, limits) {
   auto state = store.load();
@@ -65,9 +67,11 @@ CommandRouter::CommandRouter(BusStore& store, EventPublisher& events, const Cloc
   jobs_.restore(std::move(state.jobs));
   cooperation_.restore(std::move(state.proposals));
   notebook_.restore(std::move(state.notes));
+  waitingRoom_.restore(std::move(state.followUps));
   registerProjectCommands();
   registerAgentCommands();
   registerMessageCommands();
+  registerWaitingCommands();
   registerWorkCommands();
   registerCooperationCommands();
   registerJobCommands();
@@ -101,6 +105,7 @@ void CommandRouter::tick() {
   jobs_.tick();
   for (const auto& agent : agents_.retireIdle()) works_.abandonAllOf(agent.id);
   cooperation_.withdrawObsolete();
+  waitingRoom_.remindDue();
   if (context_.now() - prunedAt_ < kPruneInterval) return;
   prunedAt_ = context_.now();
   messages_.prune();
@@ -113,8 +118,9 @@ void CommandRouter::tick() {
 void CommandRouter::registerProjectCommands() {
   handlers_["bus.overview"] = [this](const Json&) { return overview(); };
   handlers_["bus.snapshot"] = [this](const Json& params) { return snapshot(targetBus(params)); };
-  handlers_["project.open"] = [this](const Json& params) -> Json {
-    return agents_.openProject(requiredText(params, "root"), textField(params, "name"));
+  handlers_["project.forget"] = [this](const Json& params) -> Json {
+    agents_.forgetProject(requiredText(params, "project"));
+    return true;
   };
 }
 
@@ -124,8 +130,20 @@ void CommandRouter::registerAgentCommands() {
                                      .projectName = textField(params, "projectName"),
                                      .agentId = textField(params, "agent"),
                                      .key = textField(params, "key"),
+                                     .parentKey = textField(params, "parentKey"),
                                      .profile = params.get<AgentProfile>()});
     return briefing(agent.id);
+  };
+  handlers_["agent.brief"] = [this](const Json& params) { return briefing(agents_.touch(requiredText(params, "agent")).id); };
+  handlers_["agent.directory"] = [this](const Json&) {
+    Json directory = Json::array();
+    for (const auto& agent : agents_.agentsOf(kGlobalBus)) {
+      if (!agent.online) continue;
+      auto described = describe(agent);
+      described["projectName"] = agents_.projects().at(agent.project).name;
+      directory.push_back(described);
+    }
+    return directory;
   };
   handlers_["agent.leave"] = [this](const Json& params) -> Json {
     const auto id = requiredText(params, "agent");
@@ -137,36 +155,62 @@ void CommandRouter::registerAgentCommands() {
     works_.finishImplicitWork(id);
     return agents_.touch(id);
   };
-}
-
-Message CommandRouter::messageFrom(const Json& params) {
-  const auto sender = textField(params, "agent");
-  Message message{.bus = targetBus(params),
-                  .kind = sender.empty() ? MessageKind::User : MessageKind::Agent,
-                  .from = sender,
-                  .to = textField(params, "to"),
-                  .text = requiredText(params, "text"),
-                  .replyTo = params.value("replyTo", Sequence{0})};
-  if (message.to == "team") {
-    const auto team = works_.teamOf(sender);
-    message.to = team.id;
-    message.audience = team.members;
-  } else if (!message.to.empty()) {
-    message.bus = agents_.get(message.to).project;
-  }
-  return message;
+  handlers_["agent.sleep"] = [this](const Json& params) -> Json {
+    const auto id = requiredText(params, "agent");
+    works_.finishImplicitWork(id);
+    return agents_.fallAsleep(id);
+  };
+  handlers_["agent.standby"] = [this](const Json& params) {
+    const auto standby = agents_.standBy(requiredText(params, "key"));
+    auto described = describe(standby.inbox);
+    described.update({{"agent", standby.agent}, {"asleep", standby.asleep}, {"since", standby.since}});
+    return described;
+  };
+  handlers_["agent.prompted"] = [this](const Json& params) -> Json {
+    agents_.hearFromUser(requiredText(params, "agent"));
+    return true;
+  };
 }
 
 void CommandRouter::registerMessageCommands() {
   handlers_["message.send"] = [this](const Json& params) -> Json {
     const auto sender = textField(params, "agent");
     if (!sender.empty()) agents_.touch(sender);
-    return messages_.post(messageFrom(params));
+    const auto receipt = correspondence_.send({.agent = sender,
+                                               .bus = targetBus(params),
+                                               .to = textField(params, "to"),
+                                               .text = requiredText(params, "text"),
+                                               .replyTo = params.value("replyTo", Sequence{0}),
+                                               .expectsReply = params.value("expectsReply", false),
+                                               .urgency = optionalField<Urgency>(params, "urgency")});
+    Json described = receipt.message;
+    described["recipients"] = receipt.recipients;
+    return described;
   };
   handlers_["message.inbox"] = [this](const Json& params) {
     const auto id = requiredText(params, "agent");
     agents_.touch(id);
-    return describeInbox(params.value("peek", false) ? agents_.peekInbox(id) : agents_.readInbox(id));
+    return describe(params.value("peek", false) ? agents_.peekInbox(id) : agents_.readInbox(id));
+  };
+}
+
+void CommandRouter::registerWaitingCommands() {
+  handlers_["agent.await"] = [this](const Json& params) {
+    const auto report = waitingRoom_.await({.agent = requiredText(params, "agent"),
+                                            .work = textField(params, "work"),
+                                            .peer = textField(params, "peer"),
+                                            .question = params.value("question", Sequence{0})});
+    auto described = describe(report.inbox);
+    described.update({{"outcome", report.outcome}, {"awaited", report.awaited}});
+    return described;
+  };
+  handlers_["followup.schedule"] = [this](const Json& params) -> Json {
+    const auto minutes = params.value("minutes", 0);
+    return waitingRoom_.schedule({.agent = agents_.touch(requiredText(params, "agent")).id,
+                                  .work = textField(params, "work"),
+                                  .peer = textField(params, "peer"),
+                                  .text = textField(params, "text"),
+                                  .dueAt = minutes == 0 ? 0 : context_.now() + minutes * kMinute});
   };
 }
 
@@ -243,7 +287,7 @@ void CommandRouter::registerCooperationCommands() {
 void CommandRouter::registerJobCommands() {
   handlers_["job.request"] = [this](const Json& params) {
     const auto agent = textField(params, "agent");
-    return describe(jobs_.request({.project = targetBus(params),
+    return describe(jobs_.request({.project = projectOfJob(params),
                                    .agent = agents_.knows(agent) ? agent : std::string(),
                                    .kind = params.value("kind", JobKind::Other),
                                    .label = requiredText(params, "label"),
@@ -252,7 +296,7 @@ void CommandRouter::registerJobCommands() {
   };
   handlers_["job.heartbeat"] = [this](const Json& params) {
     const auto job = jobs_.heartbeat(requiredText(params, "job"));
-    if (agents_.knows(job.agent)) agents_.touch(job.agent);
+    if (agents_.knows(job.agent)) agents_.keepAlive(job.agent);
     return describe(job);
   };
   handlers_["job.finish"] = [this](const Json& params) {
@@ -289,10 +333,15 @@ std::string CommandRouter::targetBus(const Json& params) {
     if (!agents_.projects().contains(bus)) throw DomainError("Unknown bus: " + bus);
     return bus;
   }
+  if (const auto agent = textField(params, "agent"); !agent.empty()) return agents_.get(agent).project;
   if (const auto root = textField(params, "root"); !root.empty())
     return agents_.openProject(root, textField(params, "projectName")).id;
-  if (const auto agent = textField(params, "agent"); !agent.empty()) return agents_.get(agent).project;
   return kGlobalBus;
+}
+
+std::string CommandRouter::projectOfJob(const Json& params) const {
+  const auto agent = textField(params, "agent");
+  return agents_.knows(agent) ? agents_.get(agent).project : agents_.projectAt(textField(params, "root"));
 }
 
 Json CommandRouter::describe(const BoardChange& change) const {
@@ -317,7 +366,13 @@ Json CommandRouter::describe(const Job& job) const {
   return described;
 }
 
-Json CommandRouter::describeInbox(const Inbox& inbox) const {
+Json CommandRouter::describe(const AgentState& agent) const {
+  Json described = agent;
+  described["wakeable"] = agents_.isListening(agent.id);
+  return described;
+}
+
+Json CommandRouter::describe(const Inbox& inbox) const {
   Json messages = Json::array();
   for (const auto& message : inbox.messages) messages.push_back(describe(message));
   return {{"messages", messages}, {"hasUserMessage", inbox.hasUserMessage()}};
@@ -356,8 +411,10 @@ Json CommandRouter::snapshot(const std::string& bus) const {
   }
   Json messages = Json::array();
   for (const auto& message : messages_.historyOf(bus, kSnapshotMessages)) messages.push_back(describe(message));
+  Json agents = Json::array();
+  for (const auto& agent : agents_.agentsOf(bus)) agents.push_back(describe(agent));
   return {{"bus", bus},
-          {"agents", agents_.agentsOf(bus)},
+          {"agents", agents},
           {"works", works_.worksOf(bus)},
           {"proposals", cooperation_.pendingIn(bus)},
           {"notes", notebook_.notesOf(bus)},
@@ -370,7 +427,7 @@ Json CommandRouter::briefing(const std::string& agentId) const {
   const auto& agent = agents_.get(agentId);
   Json peers = Json::array();
   for (const auto& peer : agents_.agentsOf(agent.project))
-    if (peer.online && peer.id != agentId) peers.push_back(peer);
+    if (peer.online && peer.id != agentId) peers.push_back(describe(peer));
   Json works = Json::array();
   for (const auto& work : works_.worksOf(agent.project))
     if (work.isOpen()) works.push_back(work);
@@ -381,7 +438,7 @@ Json CommandRouter::briefing(const std::string& agentId) const {
     if (proposal.to == agentId) proposals.push_back(proposal);
   return {{"agent", agent},
           {"project", agents_.projects().at(agent.project)},
-          {"peers", peers}, 
+          {"peers", peers},
           {"works", works},
           {"proposals", proposals},
           {"notes", notebook_.notesOf(agent.project)},

@@ -1,4 +1,5 @@
 #include "check.hpp"
+#include "domain/agent.hpp"
 #include "domain/heavy_command_policy.hpp"
 #include "domain/job_queue.hpp"
 #include "domain/machine.hpp"
@@ -104,9 +105,29 @@ void heavyCommandsAreRecognized() {
   CHECK(!classifyHeavyCommand("cat Makefile"));
 }
 
+void sleepingAgentsAreWokenOnlyWhenItMatters() {
+  Agent agent({.id = "a", .project = "p"});
+  const Message chat{.kind = MessageKind::Agent, .from = "b", .to = "a"};
+  const Message call{.kind = MessageKind::Agent, .from = "b", .to = "a", .urgency = Urgency::Wake};
+  const Message order{.kind = MessageKind::User, .to = "a", .urgency = Urgency::Wake};
+  agent.seen(1);
+  CHECK(agent.reachOf(chat, 1) == Reach::AfterStep);
+  agent.fallAsleep(2);
+  CHECK(agent.reachOf(call, 2) == Reach::WhenContinued);
+  agent.listen(2);
+  CHECK(agent.reachOf(chat, 2) == Reach::WhenAwake);
+  CHECK(agent.reachOf(call, 2) == Reach::Waking);
+  for (int i = 0; i < Agent::kMaxWakesInRow; ++i) agent.wake(3);
+  CHECK(!agent.isWokenBy(call));
+  CHECK(agent.isWokenBy(order));
+  agent.hearFromUser();
+  CHECK(agent.isWokenBy(call));
+}
+
 }
 
 int main() {
+  sleepingAgentsAreWokenOnlyWhenItMatters();
   pathClaimsOverlap();
   overlappingWorkWaitsAndThenStarts();
   neededHelperIsReusedNotRewritten();

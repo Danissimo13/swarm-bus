@@ -17,10 +17,12 @@ class MessageCenter {
 
   void restore(std::vector<Message> messages);
   Message post(Message message);
-  void notify(const std::string& bus, const std::string& agentId, const std::string& text);
+  void notify(const std::string& bus, const std::string& agentId, const std::string& text,
+              Urgency urgency = Urgency::Normal);
   void record(const std::string& bus, const std::string& agentId, const std::string& text);
 
   std::vector<Message> unreadFor(const AgentState& agent) const;
+  const Message& get(Sequence id) const;
   std::vector<Message> recentUserGuidance(const std::string& project) const;
   std::vector<Message> historyOf(const std::string& bus, std::size_t limit) const;
   Sequence lastId() const { return messages_.empty() ? 0 : messages_.rbegin()->first; }

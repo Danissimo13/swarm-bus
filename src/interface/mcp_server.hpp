@@ -41,9 +41,10 @@ class McpServer {
   std::string unreadFor(const std::string& agent);
   std::string join(const Json& arguments);
   std::string waitForNews(const Json& arguments);
+  std::string ask(const Json& arguments);
+  std::string waitUntilSettled(const Json& wait, const Json& arguments);
   std::string acquireSlot(const Json& arguments);
   std::string releaseSlot(const Json& arguments);
-  bool isWaitOver(const std::string& work) const;
   void keepSlotsAlive();
   void leaveAll();
 

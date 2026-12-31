@@ -25,6 +25,7 @@
       <select id="bus-select" aria-label="Bus"></select>
       <h1 id="bus-name"></h1>
       <p id="bus-root"></p>
+      <button type="button" id="forget-project" hidden>Remove project</button>
       <span id="connection" role="status"></span>
     </header>
 
@@ -40,6 +41,11 @@
       <ol id="messages" aria-live="polite"></ol>
       <form id="composer">
         <select id="recipient" aria-label="Recipient"></select>
+        <select id="urgency" aria-label="Delivery">
+          <option value="normal">When active</option>
+          <option value="wake">Wake up</option>
+          <option value="interrupt">Interrupt</option>
+        </select>
         <textarea id="text" rows="1" placeholder="Reorder, resolve or give context" aria-label="Message to agents" required></textarea>
         <button class="primary">Send</button>
       </form>

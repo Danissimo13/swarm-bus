@@ -12,13 +12,16 @@
 #include <windows.h>
 #else
 #include <fcntl.h>
+#include <poll.h>
 #include <signal.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
 #ifdef __APPLE__
+#include <libproc.h>
 #include <mach-o/dyld.h>
 #include <mach/mach.h>
+#include <sys/socketvar.h>
 #include <sys/sysctl.h>
 #endif
 
@@ -163,6 +166,14 @@ int runQuietly(const std::string& shellCommand) {
 
 int currentProcessId() { return static_cast<int>(GetCurrentProcessId()); }
 
+int parentProcessId() { return 0; }
+
+bool isRunning(int) { return true; }
+
+bool isTakingInput(int) { return false; }
+
+std::vector<std::string> commandLineOf(int) { return {}; }
+
 #else
 
 #ifdef __APPLE__
@@ -287,6 +298,68 @@ int runQuietly(const std::string& shellCommand) {
 }
 
 int currentProcessId() { return static_cast<int>(getpid()); }
+
+int parentProcessId() { return static_cast<int>(getppid()); }
+
+bool isRunning(int process) { return kill(process, 0) == 0; }
+
+#ifdef __APPLE__
+
+bool isTakingInput(int process) {
+  socket_fdinfo socket{};
+  if (proc_pidfdinfo(process, STDIN_FILENO, PROC_PIDFDSOCKETINFO, &socket, sizeof socket) == sizeof socket)
+    return (socket.psi.soi_state & SOI_S_CANTRCVMORE) == 0;
+  pipe_fdinfo pipe{};
+  if (proc_pidfdinfo(process, STDIN_FILENO, PROC_PIDFDPIPEINFO, &pipe, sizeof pipe) == sizeof pipe)
+    return pipe.pipeinfo.pipe_peerhandle != 0;
+  vnode_fdinfowithpath file{};
+  if (proc_pidfdinfo(process, STDIN_FILENO, PROC_PIDFDVNODEPATHINFO, &file, sizeof file) != sizeof file) return false;
+  return std::string(file.pvip.vip_path).starts_with("/dev/tty");
+}
+
+std::vector<std::string> commandLineOf(int process) {
+  int query[] = {CTL_KERN, KERN_PROCARGS2, process};
+  std::size_t size = 0;
+  if (sysctl(query, 3, nullptr, &size, nullptr, 0) != 0) return {};
+  std::string buffer(size, '\0');
+  if (sysctl(query, 3, buffer.data(), &size, nullptr, 0) != 0 || size < sizeof(int)) return {};
+  buffer.resize(size);
+  const int count = *reinterpret_cast<const int*>(buffer.data());
+  const auto endOfProgram = buffer.find('\0', sizeof(int));
+  const auto start = buffer.find_first_not_of('\0', endOfProgram);
+  if (start == std::string::npos) return {};
+  std::istringstream stream(buffer.substr(start));
+  std::vector<std::string> arguments;
+  std::string argument;
+  while (static_cast<int>(arguments.size()) < count && std::getline(stream, argument, '\0')) arguments.push_back(argument);
+  return arguments;
+}
+
+#else
+
+bool isTakingInput(int process) {
+  const auto input = "/proc/" + std::to_string(process) + "/fd/0";
+  std::error_code unreadable;
+  const auto target = std::filesystem::read_symlink(input, unreadable).string();
+  if (target.starts_with("/dev/pts/") || target.starts_with("/dev/tty")) return true;
+  if (!target.starts_with("pipe:")) return false;
+  const int pipe = open(input.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+  if (pipe < 0) return false;
+  pollfd state{pipe, POLLIN, 0};
+  poll(&state, 1, 0);
+  close(pipe);
+  return (state.revents & POLLHUP) == 0;
+}
+
+std::vector<std::string> commandLineOf(int process) {
+  std::ifstream stream("/proc/" + std::to_string(process) + "/cmdline", std::ios::binary);
+  std::vector<std::string> arguments;
+  std::string argument;
+  while (std::getline(stream, argument, '\0')) arguments.push_back(argument);
+  return arguments;
+}
+
+#endif
 
 #endif
 

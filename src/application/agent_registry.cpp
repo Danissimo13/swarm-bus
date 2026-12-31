@@ -43,18 +43,41 @@ Project AgentRegistry::openProject(const std::string& root, const std::string& n
   const auto slug = slugOf(name);
   const auto id = (slug.empty() ? "project" : slug) + "-" + stableHash(root);
   auto [entry, isNew] = projects_.try_emplace(id, Project{id, name, root, 0});
-  auto& project = entry->second;
-  if (isNew || context_.now() - project.lastActiveAt > kMinute) {
-    project.lastActiveAt = context_.now();
-    context_.store.save(project);
-  }
+  markActive(entry->second);
   if (isNew) context_.events.changed(kGlobalBus, "project");
-  return project;
+  return entry->second;
+}
+
+void AgentRegistry::markActive(Project& project) {
+  if (context_.now() - project.lastActiveAt <= kMinute) return;
+  project.lastActiveAt = context_.now();
+  context_.store.save(project);
+}
+
+void AgentRegistry::forgetProject(const std::string& id) {
+  if (!projects_.contains(id)) throw DomainError("Unknown project: " + id);
+  const auto members = agentsOf(id);
+  if (std::any_of(members.begin(), members.end(), [](const auto& agent) { return agent.online; }))
+    throw DomainError("Agents are still online in this project");
+  for (const auto& agent : members) {
+    agents_.erase(agent.id);
+    context_.store.removeAgent(agent.id);
+  }
+  projects_.erase(id);
+  context_.store.removeProject(id);
+  context_.events.changed(kGlobalBus, "project");
+}
+
+std::string AgentRegistry::projectAt(const std::string& root) const {
+  const auto found = std::find_if(projects_.begin(), projects_.end(),
+                                  [&](const auto& entry) { return entry.second.root == root; });
+  return found == projects_.end() ? kGlobalBus : found->first;
 }
 
 AgentState AgentRegistry::join(const JoinRequest& request) {
-  const auto project = openProject(request.projectRoot, request.projectName).id;
-  auto* agent = findExisting(request, project);
+  auto* agent = findExisting(request);
+  const auto project = agent ? agent->state().project : projectFor(request);
+  markActive(projects_.at(project));
   const bool wasOnline = agent && agent->state().online;
   if (!agent) {
     AgentState state{.id = newAgentId(request.profile),
@@ -84,10 +107,75 @@ AgentState AgentRegistry::leave(const std::string& agentId) {
 
 AgentState AgentRegistry::touch(const std::string& agentId) {
   auto& agent = mutableAgent(agentId);
-  const bool notable = !agent.state().online || context_.now() - agent.state().lastSeenAt > kMinute;
+  const bool notable = !agent.state().online || agent.state().presence != Presence::Working ||
+                       context_.now() - agent.state().lastSeenAt > kMinute;
   agent.seen(context_.now());
   if (notable) persist(agent);
   return agent.state();
+}
+
+void AgentRegistry::keepAlive(const std::string& agentId) { mutableAgent(agentId).keepAlive(context_.now()); }
+
+void AgentRegistry::waitFor(const std::string& agentId, const std::string& awaited) {
+  auto& agent = mutableAgent(agentId);
+  const auto before = agent.state();
+  agent.waitFor(awaited, context_.now());
+  if (before.presence != Presence::Waiting || before.waitingFor != awaited) persist(agent);
+}
+
+AgentState AgentRegistry::fallAsleep(const std::string& agentId) {
+  auto& agent = mutableAgent(agentId);
+  agent.fallAsleep(context_.now());
+  persist(agent);
+  return agent.state();
+}
+
+Standby AgentRegistry::standBy(const std::string& key) {
+  auto* agent = findByKey(key);
+  if (!agent || !agent->isAsleep()) return {};
+  const bool wasListening = agent->isListening(context_.now());
+  agent->listen(context_.now());
+  if (!wasListening) persist(*agent);
+  Standby standby{.agent = agent->id(), .asleep = true, .since = agent->state().presenceSince};
+  const auto unread = messages_.unreadFor(agent->state());
+  if (std::any_of(unread.begin(), unread.end(), [&](const auto& message) { return agent->isWokenBy(message); })) {
+    agent->wake(context_.now());
+    standby.inbox = readInbox(agent->id());
+  }
+  return standby;
+}
+
+void AgentRegistry::hearFromUser(const std::string& agentId) {
+  auto& agent = mutableAgent(agentId);
+  if (agent.state().wakesInRow == 0) return;
+  agent.hearFromUser();
+  persist(agent);
+}
+
+bool AgentRegistry::isFree(const std::string& agentId) const {
+  get(agentId);
+  return agents_.at(agentId).isFree();
+}
+
+bool AgentRegistry::isListening(const std::string& agentId) const {
+  get(agentId);
+  return agents_.at(agentId).isListening(context_.now());
+}
+
+bool AgentRegistry::isAwaiting(const std::string& agentId, const std::string& awaited) const {
+  auto current = agentId;
+  for (std::size_t step = 0; step < agents_.size(); ++step) {
+    const auto agent = agents_.find(current);
+    if (agent == agents_.end() || !agent->second.isWaiting(context_.now())) return false;
+    current = agent->second.state().waitingFor;
+    if (current == awaited) return true;
+  }
+  return false;
+}
+
+Reach AgentRegistry::reachOf(const std::string& agentId, const Message& message) const {
+  get(agentId);
+  return agents_.at(agentId).reachOf(message, context_.now());
 }
 
 Inbox AgentRegistry::readInbox(const std::string& agentId) {
@@ -126,11 +214,12 @@ std::vector<AgentState> AgentRegistry::agentsOf(const std::string& project) cons
 }
 
 std::vector<AgentState> AgentRegistry::retireIdle() {
-  std::vector<AgentState> retired;
+  std::vector<AgentState> idle;
   for (const auto& [id, agent] : agents_)
-    if (agent.isIdle(context_.now())) retired.push_back(agent.state());
-  for (const auto& agent : retired) leave(agent.id);
-  return retired;
+    if (agent.isIdle(context_.now())) idle.push_back(agent.state());
+  for (const auto& agent : idle)
+    if (!mutableAgent(agent.id).isListening(context_.now())) leave(agent.id);
+  return idle;
 }
 
 void AgentRegistry::prune() {
@@ -147,13 +236,21 @@ void AgentRegistry::prune() {
   });
 }
 
-Agent* AgentRegistry::findExisting(const JoinRequest& request, const std::string& project) {
-  for (auto& [id, agent] : agents_) {
-    const bool sameKey = !request.key.empty() && agent.state().key == request.key;
-    const bool sameId = id == request.agentId && agent.state().project == project;
-    if (sameId || sameKey) return &agent;
-  }
-  return nullptr;
+Agent* AgentRegistry::findExisting(const JoinRequest& request) {
+  const auto known = agents_.find(request.agentId);
+  return known != agents_.end() ? &known->second : findByKey(request.key);
+}
+
+Agent* AgentRegistry::findByKey(const std::string& key) {
+  if (key.empty()) return nullptr;
+  const auto found = std::find_if(agents_.begin(), agents_.end(),
+                                  [&](const auto& entry) { return entry.second.state().key == key; });
+  return found == agents_.end() ? nullptr : &found->second;
+}
+
+std::string AgentRegistry::projectFor(const JoinRequest& request) {
+  if (const auto* parent = findByKey(request.parentKey)) return parent->state().project;
+  return openProject(request.projectRoot, request.projectName).id;
 }
 
 std::string AgentRegistry::newAgentId(const AgentProfile& profile) {

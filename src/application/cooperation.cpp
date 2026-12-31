@@ -47,7 +47,8 @@ Proposal Cooperation::propose(const ProposalRequest& request) {
   const auto wanted = proposal.paths.empty() ? "" : " They want to take over: " + joined(proposal.paths) + ".";
   messages_.notify(proposal.project, proposal.to,
                    agents_.displayName(proposal.from) + " proposes to cooperate on your " + target.id + " \"" +
-                       target.title + "\": " + proposal.title + "." + sentence(proposal.text) + wanted + " Answer " + proposal.id + " with bus_answer.");
+                       target.title + "\": " + proposal.title + "." + sentence(proposal.text) + wanted + " Answer " + proposal.id + " with bus_answer.",
+                   Urgency::Wake);
   return proposal;
 }
 
@@ -60,7 +61,7 @@ Proposal Cooperation::answer(const ProposalAnswer& answer) {
   persist(proposal);
   const auto author = byUser ? std::string("The user") : agents_.displayName(answer.agent);
   if (!answer.accepted) {
-    messages_.notify(proposal.project, proposal.from, author + " declined " + proposal.id + "." + sentence(answer.text));
+    messages_.notify(proposal.project, proposal.from, author + " declined " + proposal.id + "." + sentence(answer.text), Urgency::Wake);
     return proposal;
   }
 
@@ -73,11 +74,13 @@ Proposal Cooperation::answer(const ProposalAnswer& answer) {
                          (paths.empty() ? std::string() : "Handed over: " + joined(paths) + ". ");
   messages_.notify(proposal.project, proposal.from,
                    author + " accepted " + proposal.id + "." + sentence(answer.text) + " " + agreement + "Your part is " +
-                       partnerWork.id + (partnerWork.status == WorkStatus::Blocked ? ", still waiting." : ", you may start."));
+                       partnerWork.id + (partnerWork.status == WorkStatus::Blocked ? ", still waiting." : ", you may start."),
+                   Urgency::Wake);
   if (byUser)
     messages_.notify(proposal.project, proposal.to,
                      "The user accepted " + proposal.id + " from " + agents_.displayName(proposal.from) + ". " + agreement +
-                         "Do not edit what was handed over.");
+                         "Do not edit what was handed over.",
+                     Urgency::Wake);
   return proposal;
 }
 

@@ -88,6 +88,7 @@ function renderBuses() {
   const current = buses.find((bus) => bus.id === state.bus);
   byId('bus-name').textContent = current.name;
   byId('bus-root').textContent = current.root ?? 'Messages here reach agents in every project';
+  byId('forget-project').hidden = inGlobal() || current.online > 0;
 }
 
 function renderMessage(message) {
@@ -98,9 +99,12 @@ function renderMessage(message) {
   if (message.kind === 'notice')
     return element('li', { className: 'quiet' }, `${place}Bus to ${message.to}: ${message.text}`, time);
   const sender = message.kind === 'user' ? 'You' : message.from;
-  const who = message.to ? `${sender} to ${message.to}` : sender;
+  const who = message.to ? `${sender} to ${message.to === 'user' ? 'you' : message.to}` : sender;
+  const thread = message.replyTo ? `, answer to #${message.replyTo}` : message.expectsReply ? `, question #${message.id}` : '';
   return element('li', { className: `said ${message.kind}` },
-    element('span', { className: 'who', textContent: place + who }), time, element('p', { textContent: message.text }));
+    element('span', { className: 'who', textContent: place + who }), element('span', { className: 'thread', textContent: thread }),
+    message.urgency === 'interrupt' ? element('span', { className: 'state blocked', textContent: 'interrupt' }) : null,
+    time, element('p', { textContent: message.text }));
 }
 
 function renderFeed() {
@@ -114,8 +118,15 @@ function renderFeed() {
   const recipient = byId('recipient');
   const selected = recipient.value;
   const online = state.snapshot.agents.filter((agent) => agent.online);
-  recipient.replaceChildren(new Option('Everyone', ''), ...online.map((agent) => new Option(agent.id, agent.id)));
+  recipient.replaceChildren(new Option('Everyone', ''),
+    ...online.map((agent) => new Option(`${agent.id}, ${presenceOf(agent)}`, agent.id)));
   recipient.value = online.some((agent) => agent.id === selected) ? selected : '';
+}
+
+function presenceOf(agent) {
+  if (!agent.online) return 'left';
+  if (agent.presence === 'waiting' && agent.waitingFor) return `waiting for ${agent.waitingFor}`;
+  return agent.presence;
 }
 
 const action = (label, method, params, question) => element('button', {
@@ -203,9 +214,11 @@ function renderAgent(agent) {
   const place = inGlobal() ? projectName(agent.project) : '';
   return element('li', { className: agent.online ? '' : 'closed' },
     element('span', { className: 'title', textContent: agent.id }), ' ',
-    element('span', { className: `state ${agent.online ? 'online' : 'done'}`, textContent: agent.online ? 'online' : 'left' }),
+    element('span', { className: `state ${agent.online ? agent.presence : 'done'}`, textContent: presenceOf(agent) }),
     element('p', { className: 'meta', textContent: [name !== provider && name, provider, place, branch, `seen ${duration(Date.now() - agent.lastSeenAt)} ago`].filter(Boolean).join(', ') }),
-    task ? element('p', { textContent: task }) : null);
+    task ? element('p', { textContent: task }) : null,
+    agent.online && agent.presence === 'asleep' && !agent.wakeable
+      ? element('p', { className: 'meta', textContent: 'Reads messages when you continue its session' }) : null);
 }
 
 function fill(list, items, empty) {
@@ -367,6 +380,11 @@ function openTask() {
   byId('task').showModal();
 }
 
+byId('recipient').onchange = (event) => { byId('urgency').value = event.target.value ? 'wake' : 'normal'; };
+byId('forget-project').onclick = () => {
+  const question = `Remove "${projectName(state.bus)}" from the list? It returns when an agent works there again.`;
+  if (confirm(question)) act('project.forget', { project: state.bus });
+};
 byId('open-task').onclick = openTask;
 byId('cancel-task').onclick = () => byId('task').close();
 byId('task').onclose = () => {
@@ -394,7 +412,7 @@ byId('composer').onsubmit = async (event) => {
   event.preventDefault();
   const text = byId('text').value.trim();
   if (!text) return;
-  const sent = await act('message.send', { bus: state.bus, to: byId('recipient').value, text });
+  const sent = await act('message.send', { bus: state.bus, to: byId('recipient').value, urgency: byId('urgency').value, text });
   if (!sent) return;
   byId('text').value = '';
   byId('messages').scrollTop = byId('messages').scrollHeight;

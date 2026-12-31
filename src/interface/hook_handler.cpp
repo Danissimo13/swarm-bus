@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <set>
 #include <sstream>
@@ -31,6 +32,7 @@ const std::map<std::string, Moment> kMoments{{"SessionStart", Moment::SessionSta
 const std::set<std::string> kShellTools{"Bash", "run_shell_command", "shell"};
 const std::set<std::string> kEditTools{"Edit", "Write", "MultiEdit", "NotebookEdit", "write_file", "replace"};
 constexpr auto kPatchTool = "apply_patch";
+constexpr auto kPromptByHarness = "<task-notification>";
 
 bool isBusTool(const std::string& tool) {
   return tool.starts_with("mcp") && tool.find("swarm") != std::string::npos && tool.find("bus_") != std::string::npos;
@@ -53,6 +55,10 @@ Strings editedPaths(const std::string& tool, const Json& arguments) {
   return path.empty() ? Strings{} : Strings{path};
 }
 
+std::string sessionKey(const std::string& provider, const Json& input) {
+  return provider + ":" + input.value("session_id", "");
+}
+
 class HookSession {
  public:
   HookSession(const BusClient& client, const std::string& provider, const Json& input)
@@ -72,7 +78,7 @@ class HookSession {
     switch (moment->second) {
       case Moment::SessionStart:
       case Moment::SubagentStart: return context(agentGuide() + describeBriefing(briefing_));
-      case Moment::Prompt:
+      case Moment::Prompt: return onPrompt();
       case Moment::AfterTool: return context(unread());
       case Moment::BeforeTool: return checkTool();
       case Moment::Stop: return onStop();
@@ -84,10 +90,11 @@ class HookSession {
 
  private:
   Json join() const {
-    const auto location = locateProject(directory_);
+    const auto location = locateSession(directory_);
     const auto subagent = input_.value("agent_id", "");
     return client_.call("agent.join",
-                        {{"key", provider_ + ":" + input_.value("session_id", "") + (subagent.empty() ? "" : ":" + subagent)},
+                        {{"key", agentKey(provider_, input_)},
+                         {"parentKey", subagent.empty() ? "" : sessionKey(provider_, input_)},
                          {"root", location.root},
                          {"projectName", location.name},
                          {"name", subagent.empty() ? provider_ : input_.value("agent_type", provider_ + " subagent")},
@@ -119,6 +126,9 @@ class HookSession {
     const auto tool = input_.value("tool_name", "");
     const auto arguments = input_.value("tool_input", Json::object());
     if (isBusTool(tool)) return checkIdentity(arguments);
+    if (hasUnread([](const auto& message) { return message.at("urgency") == Urgency::Interrupt; }))
+      return deny("swarm-bus: this call was not executed because you were interrupted. Read this first, then repeat the "
+                  "call if it is still right.\n" + unread());
     if (kShellTools.contains(tool)) return checkCommand(arguments.value("command", ""));
     for (const auto& path : editedPaths(tool, arguments)) {
       const auto response = checkEdit(path);
@@ -155,22 +165,33 @@ class HookSession {
 
   bool isContinuation() const { return input_.value("stop_hook_active", false); }
 
-  bool hasUrgentMessages() const {
+  bool hasUnread(const std::function<bool(const Json&)>& matches) const {
     const auto messages = client_.call("message.inbox", {{"agent", agent_}, {"peek", true}}).at("messages");
-    return std::any_of(messages.begin(), messages.end(),
-                       [](const auto& message) { return message.at("kind") != MessageKind::Agent; });
+    return std::any_of(messages.begin(), messages.end(), matches);
+  }
+
+  bool hasReasonToStay() const {
+    return hasUnread([](const auto& message) {
+      return message.at("kind") != MessageKind::Agent || message.at("urgency") != Urgency::Normal;
+    });
+  }
+
+  Json onPrompt() const {
+    const bool byUser = !input_.value("prompt", "").starts_with(kPromptByHarness);
+    if (byUser) client_.call("agent.prompted", {{"agent", agent_}});
+    return context(unread());
   }
 
   Json onStop() const {
-    client_.call("agent.pause", {{"agent", agent_}});
-    if (isContinuation() || !hasUrgentMessages()) return Json::object();
-    return keepGoing(unread());
+    if (!isContinuation() && hasReasonToStay()) return keepGoing(unread());
+    client_.call("agent.sleep", {{"agent", agent_}});
+    return Json::object();
   }
 
   Json onSubagentStop() const {
     client_.call("agent.pause", {{"agent", agent_}});
     if (!isContinuation()) {
-      if (hasUrgentMessages()) return keepGoing(unread());
+      if (hasReasonToStay()) return keepGoing(unread());
       if (const auto open = openWorks(); !open.empty())
         return keepGoing("swarm-bus: close your work with bus_update (done with a result, or abandoned) before you stop:\n" + open);
     }
@@ -198,6 +219,11 @@ class HookSession {
   std::string agent_;
 };
 
+}
+
+std::string agentKey(const std::string& provider, const Json& input) {
+  const auto subagent = input.value("agent_id", "");
+  return sessionKey(provider, input) + (subagent.empty() ? "" : ":" + subagent);
 }
 
 Json handleHook(const BusClient& client, const std::string& provider, const Json& input) {

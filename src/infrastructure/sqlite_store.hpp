@@ -21,6 +21,7 @@ class SqliteStore : public BusStore {
   void save(const Job& job) override;
   void save(const Proposal& proposal) override;
   void save(const Note& note) override;
+  void save(const FollowUp& followUp) override;
   void saveSequence(Sequence last) override;
   void removeProject(const std::string& id) override;
   void removeAgent(const std::string& id) override;
@@ -29,6 +30,7 @@ class SqliteStore : public BusStore {
   void removeJob(const std::string& id) override;
   void removeProposal(const std::string& id) override;
   void removeNote(const std::string& id) override;
+  void removeFollowUp(const std::string& id) override;
 
  private:
   struct Closer {

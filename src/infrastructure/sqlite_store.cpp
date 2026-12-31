@@ -14,6 +14,7 @@ constexpr auto kMessage = "message";
 constexpr auto kJob = "job";
 constexpr auto kProposal = "proposal";
 constexpr auto kNote = "note";
+constexpr auto kFollowUp = "follow_up";
 constexpr auto kSequence = "sequence";
 
 class Statement {
@@ -76,6 +77,7 @@ StoredState SqliteStore::load() {
     if (kind == kJob) state.jobs.push_back(body.get<Job>());
     if (kind == kProposal) state.proposals.push_back(body.get<Proposal>());
     if (kind == kNote) state.notes.push_back(body.get<Note>());
+    if (kind == kFollowUp) state.followUps.push_back(body.get<FollowUp>());
     if (kind == kSequence) state.lastSequence = body.get<Sequence>();
   }
   return state;
@@ -88,6 +90,7 @@ void SqliteStore::save(const Message& message) { put(kMessage, std::to_string(me
 void SqliteStore::save(const Job& job) { put(kJob, job.id, toText(job)); }
 void SqliteStore::save(const Proposal& proposal) { put(kProposal, proposal.id, toText(proposal)); }
 void SqliteStore::save(const Note& note) { put(kNote, note.id, toText(note)); }
+void SqliteStore::save(const FollowUp& followUp) { put(kFollowUp, followUp.id, toText(followUp)); }
 void SqliteStore::saveSequence(Sequence last) { put(kSequence, "last", std::to_string(last)); }
 void SqliteStore::removeProject(const std::string& id) { remove(kProject, id); }
 void SqliteStore::removeAgent(const std::string& id) { remove(kAgent, id); }
@@ -96,6 +99,7 @@ void SqliteStore::removeMessage(Sequence id) { remove(kMessage, std::to_string(i
 void SqliteStore::removeJob(const std::string& id) { remove(kJob, id); }
 void SqliteStore::removeProposal(const std::string& id) { remove(kProposal, id); }
 void SqliteStore::removeNote(const std::string& id) { remove(kNote, id); }
+void SqliteStore::removeFollowUp(const std::string& id) { remove(kFollowUp, id); }
 
 void SqliteStore::execute(const std::string& sql) { Statement(database_.get(), sql).step(); }
 

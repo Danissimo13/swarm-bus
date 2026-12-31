@@ -21,9 +21,11 @@ add_library(swarm_core STATIC
   src/domain/work_board.cpp
   src/application/agent_registry.cpp
   src/application/cooperation.cpp
+  src/application/correspondence.cpp
   src/application/job_scheduler.cpp
   src/application/message_center.cpp
   src/application/notebook.cpp
+  src/application/waiting_room.cpp
   src/application/work_coordinator.cpp)
 target_include_directories(swarm_core PUBLIC src)
 
@@ -43,7 +45,8 @@ add_library(swarm_adapters STATIC
   src/interface/hook_handler.cpp
   src/interface/job_runner.cpp
   src/interface/mcp_server.cpp
-  src/interface/provider_setup.cpp)
+  src/interface/provider_setup.cpp
+  src/interface/standby.cpp)
 target_link_libraries(swarm_adapters PUBLIC swarm_core nlohmann_json::nlohmann_json
   PRIVATE libzmq-static cppzmq-static httplib::httplib sqlite3_amalgamation swarm_web)
 target_compile_definitions(swarm_adapters PUBLIC SWARM_BUS_VERSION="${PROJECT_VERSION}")

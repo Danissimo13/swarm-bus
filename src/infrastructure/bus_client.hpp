@@ -35,7 +35,7 @@ class BusEvents {
   explicit BusEvents(const BusClient& client);
   ~BusEvents();
 
-  void waitForChange(Millis timeout);
+  bool waitForChange(Millis timeout);
 
  private:
   struct Subscription;

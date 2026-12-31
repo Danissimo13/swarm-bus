@@ -13,6 +13,7 @@ struct ProjectLocation {
 };
 
 ProjectLocation locateProject(const std::filesystem::path& directory);
+ProjectLocation locateSession(const std::filesystem::path& currentDirectory);
 std::string relativeToWorktree(const ProjectLocation& location, const std::filesystem::path& file);
 
 }
